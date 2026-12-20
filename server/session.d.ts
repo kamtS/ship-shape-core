@@ -3,7 +3,7 @@ import type { OAuthToken, RepositoryChoice } from './oauth.js';
 
 declare module 'express-session' {
   interface SessionData {
-    csrfToken: string;
+    csrfToken?: string;
     oauthAttempt?: { state: string; codeVerifier: string; expiresAt: number };
     github?: {
       userId: number;

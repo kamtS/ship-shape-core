@@ -46,16 +46,14 @@ services:
   redis:
     image: redis:7.4-alpine
     restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
     command:
-      - redis-server
-      - --appendonly
-      - "yes"
-      - --appendfsync
-      - everysec
-      - --maxmemory
-      - 128mb
-      - --maxmemory-policy
-      - noeviction
+      - sh
+      - -ec
+      - |
+        : "$${REDIS_PASSWORD:?REDIS_PASSWORD is required}"
+        exec redis-server --appendonly yes --appendfsync everysec --maxmemory 128mb --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD"
     volumes:
       - session_data:/data
     expose:
@@ -65,7 +63,7 @@ services:
     mem_limit: ${REDIS_MEMORY_LIMIT:-192m}
     cpus: ${REDIS_CPU_LIMIT:-0.25}
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -qx PONG']
       interval: 10s
       timeout: 3s
       retries: 5

@@ -4,6 +4,7 @@ import { createClient } from 'redis';
 import { RedisStore } from 'connect-redis';
 import { createApp } from './app.js';
 import { readOAuthConfig } from './oauth.js';
+import { deriveTokenKey, EncryptingSessionStore } from './tokenCrypto.js';
 
 const port = Number(process.env.PORT || 8787);
 const host = process.env.HOST?.trim() || '0.0.0.0';
@@ -25,12 +26,24 @@ if (process.env.NODE_ENV === 'production' && oauthConfig && process.env.ALLOW_IN
   }
 }
 
-const redisClient = redisUrl ? createClient({ url: redisUrl }) : undefined;
+const redisPassword = process.env.REDIS_PASSWORD || undefined;
+const tokenEncryptionSecret = process.env.TOKEN_ENCRYPTION_KEY;
+if (redisUrl && oauthConfig && !tokenEncryptionSecret) {
+  throw new Error('Redis-backed OAuth requires TOKEN_ENCRYPTION_KEY.');
+}
+const tokenEncryptionKey = tokenEncryptionSecret ? deriveTokenKey(tokenEncryptionSecret) : undefined;
+const redisClient = redisUrl ? createClient({ url: redisUrl, password: redisPassword }) : undefined;
+if (redisClient && process.env.NODE_ENV === 'production' && !redisClient.options?.password) {
+  throw new Error('Production Redis requires REDIS_PASSWORD or a password in REDIS_URL.');
+}
 if (redisClient) {
   redisClient.on('error', () => console.error('Redis session store connection error.'));
   await redisClient.connect();
 }
-const sessionStore = redisClient ? new RedisStore({ client: redisClient, prefix: 'shipshape:session:' }) : undefined;
+const redisStore = redisClient ? new RedisStore({ client: redisClient, prefix: 'shipshape:session:' }) : undefined;
+const sessionStore = redisStore && tokenEncryptionKey
+  ? new EncryptingSessionStore(redisStore, tokenEncryptionKey)
+  : redisStore;
 
 const app = createApp({
   oauthConfig,

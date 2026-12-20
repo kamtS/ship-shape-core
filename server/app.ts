@@ -75,6 +75,7 @@ export function createApp(options: AppOptions = {}) {
 
   if (options.trustProxy) app.set('trust proxy', 1);
   app.disable('x-powered-by');
+  app.enable('case sensitive routing');
   app.use(helmet({
     contentSecurityPolicy: {
       directives: {
@@ -88,7 +89,6 @@ export function createApp(options: AppOptions = {}) {
       },
     },
   }));
-  app.use(express.json({ limit: '256kb' }));
 
   app.get('/healthz', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -104,7 +104,13 @@ export function createApp(options: AppOptions = {}) {
     }
   }));
 
-  app.use(session({
+  app.use(/^\/api(?=\/|$)/i, (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  }, rateLimit({ windowMs: 15 * 60 * 1000, limit: 600, standardHeaders: 'draft-7', legacyHeaders: false }));
+
+  app.use(express.json({ limit: '256kb' }));
+  app.use('/api', session({
     name: cookieName,
     secret: options.sessionSecret || randomBytes(48).toString('base64url'),
     resave: false,
@@ -118,12 +124,6 @@ export function createApp(options: AppOptions = {}) {
       maxAge: 8 * 60 * 60 * 1000,
     },
   }));
-  app.use('/api', (req, res, next) => {
-    res.setHeader('Cache-Control', 'no-store');
-    if (!req.session.csrfToken) req.session.csrfToken = randomBytes(32).toString('base64url');
-    next();
-  });
-
   const sessionLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 240, standardHeaders: 'draft-7', legacyHeaders: false });
   const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 60, standardHeaders: 'draft-7', legacyHeaders: false });
   const writeLimiter = rateLimit({ windowMs: 60 * 1000, limit: 60, standardHeaders: 'draft-7', legacyHeaders: false });
@@ -177,6 +177,7 @@ export function createApp(options: AppOptions = {}) {
   }
 
   app.get('/api/config', (req, res) => {
+    if (!req.session.csrfToken) req.session.csrfToken = randomBytes(32).toString('base64url');
     const github = req.session.github;
     const repository = github?.repository;
     res.json({
@@ -338,6 +339,8 @@ export function createApp(options: AppOptions = {}) {
     }
     res.json({ ...issue, lastSyncedAt: new Date().toISOString() });
   }));
+
+  app.use(/^\/api(?=\/|$)/i, (_req, res) => res.status(404).json({ error: 'Not found.' }));
 
   app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (error instanceof GatewayError) return res.status(error.status).json({ error: error.message, code: error.code });

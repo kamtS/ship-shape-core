@@ -19,7 +19,7 @@ chmod 600 .env.production
 openssl rand -base64 48
 ```
 
-Set the generated value as `SESSION_SECRET`. Add your OAuth App client ID and client secret, then replace `ship-shape.example` with your own HTTPS domain in both URL values.
+Set the generated value as `SESSION_SECRET`. Generate independent values for `TOKEN_ENCRYPTION_KEY` and `REDIS_PASSWORD` with two invocations of `openssl rand -hex 32`. Add your OAuth App client ID and client secret, then replace `ship-shape.example` with your own HTTPS domain in both URL values.
 
 The OAuth App callback must be exactly:
 
@@ -53,6 +53,6 @@ Then open the HTTPS site, sign in, select a writable repository, and complete a 
 
 ## Operational limits
 
-This Compose setup is intentionally single-instance. Redis persists token-bearing sessions, so protect the host, volume, snapshots, and backups as secrets. Exact write previews are process-local and disappear on restart. Do not run multiple application replicas until previews use a shared atomic store.
+This Compose setup is intentionally single-instance. Redis requires a password, and new OAuth tokens are encrypted before persistence. After upgrading from plaintext sessions or changing the encryption key, users must sign in again. Protect the host, volume, snapshots, and backups as secrets. Exact write previews are process-local and disappear on restart. Do not run multiple application replicas until previews use a shared atomic store.
 
 The open-source core contains no hosted billing, tenancy, entitlement, customer-management, or vendor-specific production operations. A service operator should provide those concerns outside the core through independently maintained infrastructure and adapters.

@@ -139,12 +139,12 @@ export class GitHubIssueGateway implements IssueGateway {
   }
 
   async getIssue(number: number): Promise<IssueRecord> {
-    return this.normalize(await this.request<GitHubIssueResponse>(`/repos/${this.owner}/${this.repo}/issues/${number}`));
+    return this.normalize(await this.request<GitHubIssueResponse>(`/repos/${encodeURIComponent(this.owner)}/${encodeURIComponent(this.repo)}/issues/${number}`));
   }
 
   async findByCorrelationId(correlationId: string): Promise<IssueRecord | undefined> {
     const issues = await this.request<GitHubIssueResponse[]>(
-      `/repos/${this.owner}/${this.repo}/issues?state=all&per_page=100&sort=updated`,
+      `/repos/${encodeURIComponent(this.owner)}/${encodeURIComponent(this.repo)}/issues?state=all&per_page=100&sort=updated`,
     );
     const marker = `pitch:${correlationId}`;
     const match = issues.find((issue) => issue.body?.includes(marker));
@@ -154,7 +154,7 @@ export class GitHubIssueGateway implements IssueGateway {
   async createIssue(draft: IssueDraft): Promise<IssueRecord> {
     const existing = await this.findByCorrelationId(draft.correlationId);
     if (existing) return existing;
-    const issue = await this.request<GitHubIssueResponse>(`/repos/${this.owner}/${this.repo}/issues`, {
+    const issue = await this.request<GitHubIssueResponse>(`/repos/${encodeURIComponent(this.owner)}/${encodeURIComponent(this.repo)}/issues`, {
       method: 'POST',
       body: JSON.stringify({ title: draft.title, body: draft.body }),
     });
@@ -162,7 +162,7 @@ export class GitHubIssueGateway implements IssueGateway {
   }
 
   async updateIssue(number: number, draft: IssueDraft): Promise<IssueRecord> {
-    const issue = await this.request<GitHubIssueResponse>(`/repos/${this.owner}/${this.repo}/issues/${number}`, {
+    const issue = await this.request<GitHubIssueResponse>(`/repos/${encodeURIComponent(this.owner)}/${encodeURIComponent(this.repo)}/issues/${number}`, {
       method: 'PATCH',
       body: JSON.stringify({ title: draft.title, body: draft.body }),
     });

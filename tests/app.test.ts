@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
+import session from 'express-session';
 import supertest from 'supertest';
 import { createApp } from '../server/app.js';
+import { deriveTokenKey, EncryptingSessionStore } from '../server/tokenCrypto.js';
 import type { OAuthConfig } from '../server/oauth.js';
 import { createEmptyPitch, type Pitch } from '../shared/pitch.js';
 
@@ -22,6 +24,26 @@ describe('app safety boundary', () => {
 
     const unavailable = createApp({ sessionSecret: 'test-secret'.repeat(4), readinessCheck: async () => { throw new Error('store unavailable'); } });
     await supertest(unavailable).get('/readyz').expect(503, { status: 'not-ready' });
+  });
+
+  it('rejects unknown or mixed-case API paths without persisting a session', async () => {
+    const store = new session.MemoryStore();
+    const write = vi.spyOn(store, 'set');
+    const app = supertest(createApp({ sessionStore: store }));
+
+    for (const path of ['/api/nonexistent', '/API/config', '/api/Config']) {
+      const result = await app.get(path).expect(404);
+      expect(result.headers['set-cookie']).toBeUndefined();
+    }
+    const issue = await app.get('/api/issues/1').expect(409);
+    expect(issue.headers['ratelimit']).toContain('limit=600');
+    const logout = await app.post('/api/auth/logout').expect(403);
+    expect(logout.headers['ratelimit']).toContain('limit=600');
+    expect(write).not.toHaveBeenCalled();
+
+    const config = await app.get('/api/config').expect(200);
+    expect(config.body.csrfToken).toBeTruthy();
+    expect(write).toHaveBeenCalledTimes(1);
   });
 
   it('keeps demo mode anonymous but requires CSRF and explicit confirmation', async () => {
@@ -86,13 +108,19 @@ describe('GitHub OAuth flow', () => {
   });
 
   it('exchanges the code server-side, rotates the session, and never exposes the token', async () => {
-    const fetchMock = vi.fn(async (url: string | URL) => {
+    const fetchMock = vi.fn(async (url: string | URL, init?: RequestInit) => {
       const value = String(url);
-      if (value.includes('/login/oauth/access_token')) return Response.json({ access_token: 'super-secret-token', scope: 'public_repo' });
+      if (value.includes('/login/oauth/access_token')) return Response.json({ access_token: 'super-secret-token', refresh_token: 'super-secret-refresh', scope: 'public_repo' });
       if (value.endsWith('/user')) return Response.json({ id: 123, login: 'shape-user', avatar_url: 'https://avatars.githubusercontent.com/u/123' });
+      if (value.includes('/user/repos')) {
+        return Response.json([], { status: new Headers(init?.headers).get('Authorization') === 'Bearer super-secret-token' ? 200 : 401 });
+      }
       throw new Error(`Unexpected URL: ${value}`);
     });
-    const agent = supertest.agent(createApp({ oauthConfig, sessionSecret: 's'.repeat(40), fetchImpl: fetchMock as unknown as typeof fetch }));
+    const backingStore = new session.MemoryStore();
+    const write = vi.spyOn(backingStore, 'set');
+    const sessionStore = new EncryptingSessionStore(backingStore, deriveTokenKey('test-encryption-key'.repeat(2)));
+    const agent = supertest.agent(createApp({ oauthConfig, sessionStore, sessionSecret: 's'.repeat(40), fetchImpl: fetchMock as unknown as typeof fetch }));
     const start = await agent.get('/api/auth/github').expect(302);
     const state = new URL(start.headers.location).searchParams.get('state');
     const beforeCookie = start.headers['set-cookie']?.[0];
@@ -102,7 +130,12 @@ describe('GitHub OAuth flow', () => {
     expect(afterCookie).not.toBe(beforeCookie);
     const status = await agent.get('/api/config').expect(200);
     expect(status.body.auth).toMatchObject({ configured: true, signedIn: true, user: { id: 123, login: 'shape-user' } });
-    expect(JSON.stringify(status.body)).not.toContain('super-secret-token');
+    const storedToken = write.mock.lastCall?.[1].github?.token;
+    expect(storedToken?.accessToken).toMatch(/^enc:v1:/);
+    expect(storedToken?.refreshToken).toMatch(/^enc:v1:/);
+    expect(JSON.stringify(storedToken)).not.toMatch(/super-secret-token|super-secret-refresh/);
+    expect(JSON.stringify(status.body)).not.toMatch(/super-secret-token|super-secret-refresh/);
+    await agent.get('/api/repositories').expect(200);
   });
 
   it('requires authentication for repositories and GitHub issue routes', async () => {
